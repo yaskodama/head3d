@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>頭部3Dワイヤーフレーム 鏡版（リアルタイム）</title>
+<style>
+html,body{margin:0;height:100%;background:#0b1424;color:#dde;font-family:-apple-system,"Hiragino Sans",sans-serif;overflow:hidden}
+#c{position:absolute;left:0;top:0;width:100vw;height:100vh;display:block}
+#hud{position:absolute;left:12px;top:10px;font-size:14px;line-height:1.6;background:#000a;padding:8px 12px;border-radius:8px;max-width:calc(100vw - 300px)}
+#hud button{margin:2px 4px 2px 0;font-size:13px}
+#vid,#ov{position:absolute;right:12px;bottom:12px;width:320px;border:1px solid #456;border-radius:6px;transform:scaleX(-1)}
+#ov{border-color:transparent;pointer-events:none}
+#data{display:none;position:absolute;right:12px;top:10px;width:430px;max-height:calc(100vh - 210px);overflow:auto;background:#000c;border:1px solid #456;border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.55}
+#data h3{margin:0 0 6px;font-size:15px}
+#data table{border-collapse:collapse;width:100%}
+#data td{padding:1px 6px;border-bottom:1px solid #234}
+#data td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+#pts{width:100%;height:220px;background:#06101e;color:#cde;font:12px ui-monospace,Menlo,monospace;border:1px solid #345;white-space:pre}
+.k{color:#5fd0ff}.g{color:#8fe3a8}.p{color:#ffa0c8}.o{color:#ffbf6a}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"}}</script>
+</head><body>
+<canvas id="c"></canvas>
+<div id="hud"><b>頭部3Dワイヤーフレーム 鏡版</b>　<span class="k">■顔＝実測</span> <span class="p">■耳＝横を向くと計測</span> <span class="g">■頭の後ろ＝輪郭で削り込み</span> <span class="o">■後ろ＝鏡で実測</span> 髪型＝髪と見えた範囲に毛の線　面の色＝映像から解析　<small>映像はこの端末の中だけで解析</small><br>
+<span id="st">準備中…</span><br>
+<span id="st2" style="font-size:13px;color:#bcd"></span><br>
+<span id="st3" style="font-size:13px;color:#d9c8ff"></span><span id="st4" style="font-size:13px;color:#ffbf6a"></span><br>
+<button id="bFreeze">一時停止（データを見る）</button>
+<button id="bFix">頭を正面に固定：OFF</button>
+<button id="bLook">表示：両方</button>
+<button id="bPts">点：OFF</button>
+<button id="bBack">頭の後ろ：ON</button>
+<button id="bMirror">鏡：ON</button>
+<button id="bHair">髪：ON</button>
+<button id="bReset">形をやり直す</button>
+<button id="bHome">視点を戻す</button>
+<button id="bView">視点：斜め</button>
+
+<button id="bSave">JSON保存</button>
+<button id="bObj">OBJ保存</button>
+<button id="bScan">スキャンを保存</button>
+<button id="bRec">● 録画（最大60秒）</button><br>
+<span id="scans" style="display:inline-block;margin:3px 0;padding:3px 6px;border:1px solid #8a6;border-radius:6px;background:#0a1a10"></span><br>
+<small>鏡：後ろに置いた鏡に、自分の後頭部が<b>頭の横に</b>写るように（頭の真後ろだと隠れます）。右下の映像で、鏡の像がオレンジの枠で囲まれれば使っています。<br>手順：①正面（鏡の位置を測る）→ ②ゆっくり左右へ横向き（耳・鏡で後ろの斜め）→ ③上下にうなずく。ドラッグで回転・ホイールで拡大。</small></div>
+<div id="data"></div>
+<video id="vid" autoplay playsinline muted></video><canvas id="ov"></canvas>
+<script>
+// 2026-12-18 スマホで原因が見えるように：読み込み失敗も含めて、エラーを画面に出す
+// 英語のエラーを日本語の説明に置き換える（原文は括弧で残す）
+window.jaErr=function(e){const m=String(e&&e.message||e||'');const n=e&&e.name||'';
+  const T=[[/NotAllowed|Permission denied|permission/i,'カメラの使用が許可されていません。ブラウザの設定でこのサイトのカメラを「許可」にして、再読み込みしてください。'],
+    [/NotFound|Requested device not found/i,'カメラが見つかりません。'],
+    [/NotReadable|Could not start video source|in use/i,'カメラをほかのアプリが使っています。ほかのアプリを閉じて再読み込みしてください。'],
+    [/Failed to fetch|NetworkError|Load failed|network/i,'解析モデルをダウンロードできません。電波の良い所で再読み込みしてください。'],
+    [/WebGL|webgl|GL_|context/i,'この端末の画面処理（WebGL）を使えません。ほかのアプリを閉じるか、別のブラウザで開いてください。'],
+    [/memory|Out of memory|RangeError|Aborted/i,'端末のメモリが足りません。ほかのタブやアプリを閉じて再読み込みしてください。'],
+    [/import|module|Unexpected token|SyntaxError/i,'このブラウザは古いため動きません。iPhone は iOS 16.4 以上の Safari、Android は最新の Chrome で開いてください。']];
+  if(/[ぁ-んァ-ン一-龥]/.test(m))return m;
+  for(const [re,ja] of T)if(re.test(n)||re.test(m))return ja+(m?'（'+m.slice(0,80)+'）':'');
+  return '予期しないエラーが起きました。再読み込みしてください。'+(m?'（'+m.slice(0,80)+'）':'');};
+(function(){const show=m=>{const e=document.getElementById('st');if(e)e.textContent='エラー: '+jaErr(m);};
+  window.addEventListener('error',e=>show(e.error||e.message||'読み込みに失敗'));
+  window.addEventListener('unhandledrejection',e=>show(e.reason));
+  if(!(HTMLScriptElement.supports&&HTMLScriptElement.supports('importmap')))show('このブラウザは古いため動きません。iPhone は iOS 16.4 以上の Safari、Android は最新の Chrome で開いてください。');
+  if(!window.isSecureContext||!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia))setTimeout(()=>show('このブラウザではカメラを使えません（https で開き、Safari か Chrome を使ってください。アプリ内ブラウザは不可）。'),0);
+})();
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {FaceLandmarker,ImageSegmenter,FilesetResolver} from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+const $=id=>document.getElementById(id);
+const vid=$('vid');
+const say=s=>{$('st').textContent=s;};
+// ---------- 3D 表示 ----------
+const Rn=new THREE.WebGLRenderer({canvas:$('c'),antialias:true}); Rn.setPixelRatio(Math.min(devicePixelRatio,2));
+const S=new THREE.Scene(); S.background=new THREE.Color(0x0b1424);
+const cam=new THREE.PerspectiveCamera(40,1,0.01,100); cam.position.set(0.42,0.1,0.85);
+const ctl=new OrbitControls(cam,Rn.domElement); ctl.enableDamping=true; ctl.target.set(0,.07,0); ctl.update(); ctl.saveState();
+const grid=new THREE.GridHelper(1,20,0x335577,0x1c2c44); grid.position.y=-.32; S.add(grid);
+function fit(){Rn.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();}
+addEventListener('resize',fit);fit();
+const head=new THREE.Group(); S.add(head); const S2=S;
+const N=478, pos=new Float32Array(N*3);
+const pGeo=new THREE.BufferGeometry(); pGeo.setAttribute('position',new THREE.BufferAttribute(pos,3));
+const pts=new THREE.Points(pGeo,new THREE.PointsMaterial({color:0xffd27a,size:.006})); pts.visible=false; head.add(pts);
+let edges=[], faceWire=null, faceSurf=null, faceHi=null, nTri=0;
+const faceCol=new Float32Array(N*3).fill(.6), faceW=new Float32Array(N);
+function buildFace(){
+  const set=new Set();
+  for(const e of FaceLandmarker.FACE_LANDMARKS_TESSELATION){const a=Math.min(e.start,e.end),b=Math.max(e.start,e.end);set.add(a*1000+b);}
+  edges=[...set].map(k=>[Math.floor(k/1000),k%1000]);
+  const g=new THREE.BufferGeometry(); g.setAttribute('position',pGeo.getAttribute('position')); g.setIndex(edges.flat());
+  faceWire=new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0x5fd0ff,transparent:true,opacity:.55})); head.add(faceWire);
+  // 三角形（辺の組から三つ組を拾う）
+  const adj=Array.from({length:N},()=>new Set()); for(const [a,b] of edges){adj[a].add(b);adj[b].add(a);}
+  const tri=[]; for(const [a,b] of edges)for(const c of adj[a])if(c>b&&adj[b].has(c))tri.push(a,b,c);
+  const gs=new THREE.BufferGeometry(); gs.setAttribute('position',pGeo.getAttribute('position')); gs.setAttribute('color',new THREE.BufferAttribute(faceCol,3)); gs.setIndex(tri);
+  faceSurf=new THREE.Mesh(gs,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1})); head.add(faceSurf);
+  nTri=tri.length/3;
+  const F=FaceLandmarker, hi=[...F.FACE_LANDMARKS_FACE_OVAL,...F.FACE_LANDMARKS_LEFT_EYE,...F.FACE_LANDMARKS_RIGHT_EYE,...F.FACE_LANDMARKS_LIPS,
+    ...F.FACE_LANDMARKS_LEFT_IRIS,...F.FACE_LANDMARKS_RIGHT_IRIS,...F.FACE_LANDMARKS_LEFT_EYEBROW,...F.FACE_LANDMARKS_RIGHT_EYEBROW];
+  const g2=new THREE.BufferGeometry(); g2.setAttribute('position',pGeo.getAttribute('position')); g2.setIndex(hi.flatMap(e=>[e.start,e.end]));
+  faceHi=new THREE.LineSegments(g2,new THREE.LineBasicMaterial({color:0xff7a59})); head.add(faceHi);
+}
+// ---------- 頭蓋（楕円体を各方向の倍率 kR で変形）・首・耳 ----------
+const NLON=48, NLAT=24, LAT0=-62*Math.PI/180, LAT1=Math.PI/2, NV=NLON*(NLAT+1);
+const NC=NV+2*12+NLON*4;
+const crPos=new Float32Array(NC*3), crCol=new Float32Array(NC*3), crGeo=new THREE.BufferGeometry();
+crGeo.setAttribute('position',new THREE.BufferAttribute(crPos,3)); crGeo.setAttribute('color',new THREE.BufferAttribute(crCol,3));
+const crLines=new THREE.LineSegments(crGeo,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.85})); head.add(crLines);
+// 面の色：頭蓋の各点（髪/肌）の色をカメラ映像から集める
+const crHair=new Float32Array(NV), hairS=[]; let hairCol=[.06,.05,.05];
+const crRGB=new Float32Array(NV*3), crRW=new Float32Array(NV), surfCol=new Float32Array(NC*3), surfGeo=new THREE.BufferGeometry();
+surfGeo.setAttribute('position',crGeo.getAttribute('position')); surfGeo.setAttribute('color',new THREE.BufferAttribute(surfCol,3));
+const crSurf=new THREE.Mesh(surfGeo,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1})); head.add(crSurf);
+let look='both';
+const NI=24, eyeRings=[], EYV=2*((16+1)+(NI+1)*2);
+const eyePos=new Float32Array(EYV*3), eyeCol=new Float32Array(EYV*3), eyeGeo=new THREE.BufferGeometry();
+eyeGeo.setAttribute('position',new THREE.BufferAttribute(eyePos,3)); eyeGeo.setAttribute('color',new THREE.BufferAttribute(eyeCol,3));
+const eyeMesh=new THREE.Mesh(eyeGeo,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide})); head.add(eyeMesh);
+let irisCol=[[.08,.06,.05],[.08,.06,.05]];
+function ringU(conn){const adj=new Map();for(const e of conn){for(const [a,b] of [[e.start,e.end],[e.end,e.start]]){if(!adj.has(a))adj.set(a,[]);adj.get(a).push(b);}}
+  const st=conn[0].start, r=[st]; let prev=-1,cur=st;
+  while(true){const nx=adj.get(cur).find(v=>v!==prev&&(v!==st||r.length>2)); if(nx===undefined||nx===st)break; r.push(nx); prev=cur; cur=nx; if(r.length>40)break;}
+  return r;}
+function buildEyes(){
+  eyeRings.push(ringU(FaceLandmarker.FACE_LANDMARKS_LEFT_EYE), ringU(FaceLandmarker.FACE_LANDMARKS_RIGHT_EYE));
+  const idx=[]; let b=0;
+  for(let e=0;e<2;e++){const n=eyeRings[e].length;
+    for(let i=0;i<n;i++)idx.push(b+n,b+i,b+(i+1)%n); b+=n+1;            // 白目（中心から扇）
+    for(let r=0;r<2;r++){for(let i=0;i<NI;i++)idx.push(b+NI,b+i,b+(i+1)%NI); b+=NI+1;}}  // 黒目・瞳孔
+  eyeGeo.setIndex(idx);
+}
+function updateEyes(pose,L){
+  if(!eyeRings.length)return;
+  const P=new THREE.Vector3(); let b=0;
+  const put=(v,c)=>{eyePos.set([v.x,v.y,v.z],b*3); eyeCol.set(c,b*3); b++;};
+  const irisC=[V(468),V(473)];
+  for(let e=0;e<2;e++){
+    const ring=eyeRings[e], n=ring.length, poly=ring.map(i=>pose.toL(V(i)));
+    const cen=new THREE.Vector3(); ring.forEach(i=>cen.add(V(i))); cen.multiplyScalar(1/n);
+    const ic=irisC[0].distanceTo(cen)<irisC[1].distanceTo(cen)?0:1, base=ic?473:468;
+    const lift=v=>v.clone().addScaledVector(pose.F,.004*pose.s);
+    ring.forEach(i=>put(lift(V(i)),[.86,.85,.82])); put(lift(cen),[.86,.85,.82]);
+    // 虹彩の円（半径は輪の4点の平均）を、まぶたの輪の内側に収める
+    const C=pose.toL(V(base)); let rad=0; for(let k=1;k<=4;k++){const q=pose.toL(V(base+k)); rad+=Math.hypot(q[0]-C[0],q[1]-C[1])/4;}
+    // 黒目の色：映像の虹彩の輪の色（暗い）
+    if(img){const cs=[1,2,3,4].map(k=>rgbAtN(L[base+k].x*.5+L[base].x*.5,L[base+k].y*.5+L[base].y*.5)).filter(Boolean);
+      if(cs.length){const m=[0,0,0];cs.forEach(c=>c.forEach((v,t)=>m[t]+=Math.pow(v,1/2.2)/cs.length));
+        irisCol[e]=irisCol[e].map((v,t)=>v+(Math.min(.35,m[t]*.7)-v)*.1);}}
+    for(const [rr,col,dz] of [[rad,irisCol[e],.007],[rad*.42,[.01,.01,.01],.010]]){
+      for(let i=0;i<NI;i++){const a=2*Math.PI*i/NI; let x=C[0]+rr*Math.cos(a), y=C[1]+rr*Math.sin(a);
+        if(!inPoly(x,y,poly)){let lo=0,hi=1;for(let it=0;it<8;it++){const m=(lo+hi)/2;if(inPoly(C[0]+(x-C[0])*m,C[1]+(y-C[1])*m,poly))lo=m;else hi=m;} x=C[0]+(x-C[0])*lo; y=C[1]+(y-C[1])*lo;}
+        put(Wd(pose,x,y,C[2]+dz*pose.s,P),col);}
+      put(Wd(pose,C[0],C[1],C[2]+dz*pose.s,P),col);}
+  }
+  eyeGeo.attributes.position.needsUpdate=true; eyeGeo.attributes.color.needsUpdate=true; eyeGeo.computeBoundingSphere();
+}
+const cv=document.createElement('canvas'), c2=cv.getContext('2d',{willReadFrequently:true}); let img=null;
+function grab(){const w=640,h=Math.round(320*vid.videoHeight/vid.videoWidth); if(cv.width!==w){cv.width=w;cv.height=h;} c2.drawImage(vid,0,0,w,h); img=c2.getImageData(0,0,w,h);}
+function rgbAtN(x,y){if(!img)return null; const X=Math.round(x*img.width), Y=Math.round(y*img.height); if(X<0||Y<0||X>=img.width||Y>=img.height)return null;
+  const q=(Y*img.width+X)*4, d=img.data; return [Math.pow(d[q]/255,2.2),Math.pow(d[q+1]/255,2.2),Math.pow(d[q+2]/255,2.2)];}  // 線形の色で平均する
+function updateHairColor(){
+  if(hairS.length<30)return;
+  const L=hairS.map(c=>[c,.3*c[0]+.59*c[1]+.11*c[2]]).sort((a,b)=>a[1]-b[1]);
+  const n=Math.max(1,Math.floor(L.length*.4)), m=[0,0,0]; for(let i=0;i<n;i++)for(let t=0;t<3;t++)m[t]+=L[i][0][t]/n;
+  hairCol=m.map(v=>v*.8);     // 暗い方の4割の平均を少し締める（光の当たりで灰色に見える分を戻す）
+}
+function colorize(pose,L,M){
+  // 顔：正面に近いほど強く
+  const w0=Math.max(0,pose.F.z);
+  if(w0>.3)for(let i=0;i<N;i++){const c=rgbAtN(L[i].x,L[i].y); if(!c)continue; const a=faceW[i]?.12*w0:1;
+    for(let k=0;k<3;k++)faceCol[i*3+k]+=(Math.pow(c[k],1/2.2)-faceCol[i*3+k])*a; faceW[i]+=w0;}
+  colorCrown(pose,realView(M,pose));
+}
+// 頭蓋：その視点（カメラ、または鏡）に向いている点で、マスクが髪か肌の所だけ
+function colorCrown(pose,Vw){
+  const vF=Vw.vF, s=pose.s, a=smR.a*s,b=smR.b*s,c=smR.c*s,cz=smR.cz*s,cy=smR.cy*s; let k=0;
+  for(let j=0;j<=NLAT;j++)for(let i=0;i<NLON;i++,k++){
+    const [ux,uy,uz]=ell(pose,j,i,1), nx=ux/(a*a),ny=(uy-cy)/(b*b),nz=(uz-cz)/(c*c), f=(nx*vF[0]+ny*vF[1]+nz*vF[2])/Math.hypot(nx,ny,nz);
+    if(f<.35)continue;
+    const [x,y,z]=ell(pose,j,i,kR[k]); const P=Wd(pose,x,y,z,P1);
+    const N2=Vw.toN(P); const q=Vw.q(N2); if(q<0)continue; const cl=Vw.cls(q); if(cl!==1&&cl!==3)continue;
+    const col=rgbAtN(N2[0],N2[1]); if(!col)continue;
+    crHair[k]+=((cl===1?1:0)-crHair[k])*(crRW[k]?.15:1);
+    if(cl===1&&!Vw.mir){hairS.push(col.map(v=>Math.pow(v,1/2.2))); if(hairS.length>3000)hairS.splice(0,1000);}
+    const al=crRW[k]?.12*f*(Vw.mir?.6:1):1; for(let t=0;t<3;t++)crRGB[k*3+t]+=(Math.pow(col[t],1/2.2)-crRGB[k*3+t])*al; crRW[k]+=f;}
+}
+const link=new Float32Array(64*6), linkGeo=new THREE.BufferGeometry(); linkGeo.setAttribute('position',new THREE.BufferAttribute(link,3));
+const linkLines=new THREE.LineSegments(linkGeo,new THREE.LineBasicMaterial({color:0x8fe3a8,transparent:true,opacity:.5})); head.add(linkLines);
+const EY=22, EZ=18, earOcc=[new Float32Array(EY*EZ),new Float32Array(EY*EZ)], earObs=[0,0];
+const earBuf=new Float32Array(2*EY*EZ*10*6), earGeo=new THREE.BufferGeometry(); earGeo.setAttribute('position',new THREE.BufferAttribute(earBuf,3));
+const earLines=new THREE.LineSegments(earGeo,new THREE.LineBasicMaterial({color:0xffa0c8})); head.add(earLines);
+const kR=new Float32Array(NV).fill(1.12), seen=new Uint16Array(NV), mirSeen=new Uint16Array(NV);
+const yawBins=new Uint16Array(12);           // 見た向き（30°ごと）
+let smR=null, cmPer=0, showBack=true, ovalRing=null, backFrames=0, backNote='';
+function resetShape(){aiK=null;ai=null;$('st3').textContent='';crHair.fill(0);hairS.length=0;crRW.fill(0);faceW.fill(0);faceCol.fill(.6);kR.fill(1.12);seen.fill(0);mirSeen.fill(0);MIR.used=0;earOcc[0].fill(0);earOcc[1].fill(0);earObs[0]=earObs[1]=0;yawBins.fill(0);backFrames=0;backNote='';}
+const lat=j=>LAT0+(LAT1-LAT0)*j/NLAT, lon=i=>2*Math.PI*i/NLON;
+// 楕円体の局所座標（原点=両目の中点, x右 y上 z前）
+function ell(pose,j,i,kk){const s=pose.s,a=smR.a*s,b=smR.b*s,c=smR.c*s,t=lat(j),ph=lon(i);
+  return [a*Math.cos(t)*Math.sin(ph)*kk, smR.cy*s+b*Math.sin(t)*kk, smR.cz*s+c*Math.cos(t)*Math.cos(ph)*kk];}
+const Wd=(pose,x,y,z,out)=>out.copy(pose.eye).addScaledVector(pose.R,x).addScaledVector(pose.U,y).addScaledVector(pose.F,z);
+function inPoly(x,y,P){let c=false;for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i],b=P[j];
+  if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])c=!c;}return c;}
+function ringFrom(conn){const nx=new Map();for(const e of conn)nx.set(e.start,e.end);
+  const r=[conn[0].start];while(r.length<conn.length){const n=nx.get(r[r.length-1]);if(n===undefined||n===r[0])break;r.push(n);}return r;}
+// ---------- マスク（髪=1, 顔の肌=3） ----------
+let mask=null,maskW=0,maskH=0,maskSeq=0;
+function pix(M,P){const x=Math.round((.5-(P.x+M.info.cx)/M.info.asp)*M.W), y=Math.round((.5-(P.y+M.info.cy))*M.H);
+  return (x<1||y<1||x>=M.W-1||y>=M.H-1)?-1:y*M.W+x;}
+function qAt(M,N2){if(!N2)return -1; const x=Math.round(N2[0]*M.W), y=Math.round(N2[1]*M.H);
+  return (x<1||y<1||x>=M.W-1||y>=M.H-1)?-1:y*M.W+x;}
+// 視点：カメラそのもの。cls は 1=髪 3=顔の肌 0=頭でない -1=分からない（隠れている）
+function realView(M,pose){return {M,mir:false,vF:[pose.R.z,pose.U.z,pose.F.z],w:.35,grow:.006,q:N2=>qAt(M,N2),
+  toN:P=>[.5-(P.x+M.info.cx)/M.info.asp,.5-(P.y+M.info.cy)], cls:q=>{const c=M.mask[q];return (c===1||c===3)?c:0;}};}
+// 戻り値 -1:画面の外・分からない 0:頭の外 1:縁 2:頭の中
+function headAt(Vw,P){const M=Vw.M, q=Vw.q(Vw.toN(P)); if(q<0)return -1; let n=0;
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const c=Vw.cls(q+dy*M.W+dx); if(c<0)return -1; if(c===1||c===3)n++;}
+  return n===0?0:(n===9?2:1);}
+function maskStats(m,W,H){let top=-1,sx=0,n=0;
+  for(let y=0;y<H;y++){let row=0;for(let x=0;x<W;x++){const c=m[y*W+x];if(c===1||c===3){row++;sx+=x;n++;}} if(top<0&&row>=2)top=y;}
+  return {top:top/H, cx:n?sx/n/W:.5, n};}
+const yawBin=y=>((Math.round(y/(Math.PI/6))%12)+12)%12;
+// ---------- 頭の姿勢（顔の点から） ----------
+const V=i=>new THREE.Vector3(pos[i*3],pos[i*3+1],pos[i*3+2]);
+function poseFromFace(info){
+  if(!ovalRing)ovalRing=ringFrom(FaceLandmarker.FACE_LANDMARKS_FACE_OVAL);
+  const L=V(234),Rr=V(454),top=V(10),chin=V(152),nose=V(1);
+  const R=Rr.clone().sub(L), s=R.length(); R.normalize();
+  const U=top.clone().sub(chin); U.sub(R.clone().multiplyScalar(U.dot(R))).normalize();
+  const F=new THREE.Vector3().crossVectors(R,U);
+  const ctr=new THREE.Vector3(); for(let i=0;i<N;i++)ctr.add(V(i)); ctr.multiplyScalar(1/N);
+  if(F.dot(nose.clone().sub(ctr))<0)F.negate();
+  const eye=V(33).add(V(263)).multiplyScalar(.5);
+  const pose={eye,R,U,F,s,info,yaw:Math.atan2(F.x,F.z)};
+  pose.toL=p=>{const d=p.clone().sub(eye);return [d.dot(R),d.dot(U),d.dot(F)];};
+  pose.oval=ovalRing.map(i=>pose.toL(V(i)));
+  const zf=pose.toL(top)[2]/s;
+  const g={a:.57,b:.64,c:.74,cy:.20,cz:zf-.68};
+  if(!smR)smR={...g}; else for(const k in g)smR[k]+=(g[k]-smR[k])*.1;
+  // 大きさ（cm）：虹彩の直径は誰でも約1.17cm
+  const ir=(V(469).distanceTo(V(471))+V(470).distanceTo(V(472))+V(474).distanceTo(V(476))+V(475).distanceTo(V(477)))/4;
+  if(ir>0){const c=1.17/ir; cmPer=cmPer?cmPer+(c-cmPer)*.05:c;}
+  return pose;
+}
+// ---------- 輪郭で削り込み（1枚分） ----------
+const P1=new THREE.Vector3(),P2=new THREE.Vector3();
+function carve(pose,Vw){
+  const vF=Vw.vF;   // 視点の方向を頭の座標で（カメラなら表示のZ）
+  const s=pose.s, a=smR.a*s,b=smR.b*s,c=smR.c*s,cz=smR.cz*s,cy=smR.cy*s;
+  let k=0;
+  for(let j=0;j<=NLAT;j++){const t=lat(j);
+    for(let i=0;i<NLON;i++,k++){
+      if(t<-35*Math.PI/180)continue;
+      const [ux,uy,uz]=ell(pose,j,i,1);
+      if(uz>cz+.15*c && inPoly(ux,uy,pose.oval))continue;     // 顔の部分は顔の網目に任せる
+      const nx=ux/(a*a), ny=(uy-cy)/(b*b), nz=(uz-cz)/(c*c), nl=Math.hypot(nx,ny,nz);
+      const rim=Math.abs((nx*vF[0]+ny*vF[1]+nz*vF[2])/nl)<.28;
+      const kk=kR[k], at=m=>{const [x,y,z]=ell(pose,j,i,m);return Wd(pose,x,y,z,P1);};
+      const h=headAt(Vw,at(kk)); if(h<0)continue;
+      const see=()=>{if(seen[k]<65000)seen[k]++; if(Vw.mir&&mirSeen[k]<65000)mirSeen[k]++;};
+      if(h===0){let lo=.6,hi=kk;for(let it=0;it<6;it++){const m=(lo+hi)/2;if(headAt(Vw,at(m))!==0)lo=m;else hi=m;}
+        kR[k]-=(kk-lo)*Vw.w; see();}
+      else if(h===2&&rim){kR[k]=Math.min(1.45,kk+Vw.grow); see();}
+      else if(h===1&&rim){see();}
+    }}
+  const tmp=Float32Array.from(kR);
+  for(let j=1;j<NLAT;j++)for(let i=0;i<NLON;i++){const q=j*NLON+i;
+    tmp[q]=kR[q]*.6+(kR[j*NLON+(i+1)%NLON]+kR[j*NLON+(i+NLON-1)%NLON]+kR[(j+1)*NLON+i]+kR[(j-1)*NLON+i])*.1;}
+  kR.set(tmp);
+  yawBins[yawBin(Math.atan2(-vF[0],vF[2]))]++;    // 見た向き（頭から見た視点の方向）
+}
+// ---------- 耳（横を向いたとき、頭の横の平面に顔の肌の領域を写して集める） ----------
+function earGeom(pose,si){
+  const s=pose.s, sg=si?1:-1, earY=-.14*s, b=smR.b*s, cy=smR.cy*s, a=smR.a*s;
+  const tE=Math.asin(Math.max(-.99,Math.min(.99,(earY-cy)/b)));
+  const ki=Math.max(0,Math.min(NLAT,Math.round((tE-LAT0)/(LAT1-LAT0)*NLAT)));
+  const xs=a*kR[ki*NLON+(sg>0?NLON/4:3*NLON/4)]*Math.cos(tE);
+  const zFront=pose.toL(V(sg>0?454:234))[2];
+  return {sg,xs,earY,y0:-.42*s,y1:.12*s,z0:zFront-.48*s,z1:zFront+.03*s};
+}
+function measureEars(pose,M){
+  for(const si of [0,1]){const g=earGeom(pose,si);
+    if(pose.R.z*g.sg<=.45)continue;       // その側がカメラに向いているときだけ
+    earObs[si]++;
+    for(let iy=0;iy<EY;iy++)for(let iz=0;iz<EZ;iz++){
+      const y=g.y0+(g.y1-g.y0)*(iy+.5)/EY, z=g.z0+(g.z1-g.z0)*(iz+.5)/EZ;
+      const q=pix(M,Wd(pose,g.sg*(g.xs+.03*pose.s),y,z,P1)); if(q<0)continue;
+      const o=earOcc[si], c=iy*EZ+iz; o[c]+=((M.mask[q]===3?1:0)-o[c])*.15;}
+  }
+}
+const earReady=si=>{let f=0;for(const o of earOcc[si])if(o>.5)f++;return earObs[si]>=8&&f>=6;};
+// ---------- 表示用の形を組み立てる ----------
+let lastBack=null, detail=0, lastHidden=null;
+function render(pose){
+  const s=pose.s, c=smR.c*s, cz=smR.cz*s;
+  const hidden=new Uint8Array(NC), P=new THREE.Vector3(), Q=new THREE.Vector3();
+  const put=(V3,k)=>{crPos[k*3]=V3.x;crPos[k*3+1]=V3.y;crPos[k*3+2]=V3.z;};
+  let k=0, nEl=0, nSe=0;
+  for(let j=0;j<=NLAT;j++)for(let i=0;i<NLON;i++,k++){
+    if(aiK&&seen[k]<3&&lat(j)>-62*Math.PI/180)kR[k]+=(aiK[k]-kR[k])*.25;
+    const [x,y,z]=ell(pose,j,i,kR[k]), [ux,uy,uz]=ell(pose,j,i,1);
+    if(uz>cz+.15*c && inPoly(ux,uy,pose.oval))hidden[k]=1;
+    else if(lat(j)>-35*Math.PI/180){nEl++; if(seen[k]>=3)nSe++;}
+    put(Wd(pose,x,y,z,P),k);
+    const w=Math.min(1,seen[k]/12); crCol[k*3]=.25+.75*w; crCol[k*3+1]=.55+.45*w; crCol[k*3+2]=.35+.65*w;
+    if(mirSeen[k]>=3){const m=Math.min(1,mirSeen[k]/12); crCol[k*3]=.55+.45*m; crCol[k*3+1]=.42+.33*m; crCol[k*3+2]=.2+.22*m;}   // 鏡で確かめた所＝オレンジ
+    if(aiK&&seen[k]<3){crCol[k*3]=.79;crCol[k*3+1]=.66;crCol[k*3+2]=1;}}
+  detail=nEl?nSe/nEl:0; lastHidden=hidden;
+  const idx=[], at=(j,i)=>j*NLON+((i+NLON)%NLON);
+  for(let j=0;j<=NLAT;j++)for(let i=0;i<NLON;i++){const p=at(j,i),q=at(j,i+1);
+    if(!hidden[p]&&!hidden[q])idx.push(p,q); if(j<NLAT){const r=at(j+1,i); if(!hidden[p]&&!hidden[r])idx.push(p,r);}}
+  // 耳
+  let ne=0;
+  for(const si of [0,1]){const g=earGeom(pose,si);
+    if(earReady(si)){
+      const xo=g.sg*(g.xs+.035*s), xi=g.sg*g.xs, occ=earOcc[si], dy=(g.y1-g.y0)/EY, dz=(g.z1-g.z0)/EZ;
+      const seg=(ya,za,yb,zb,x)=>{Wd(pose,x,ya,za,P);Wd(pose,x,yb,zb,Q);earBuf.set([P.x,P.y,P.z,Q.x,Q.y,Q.z],ne*6);ne++;};
+      const on=(iy,iz)=>iy>=0&&iz>=0&&iy<EY&&iz<EZ&&occ[iy*EZ+iz]>.5;
+      for(let iy=0;iy<EY;iy++)for(let iz=0;iz<EZ;iz++){if(!on(iy,iz))continue;const Y=g.y0+dy*iy,Z=g.z0+dz*iz;
+        if(!on(iy-1,iz)){seg(Y,Z,Y,Z+dz,xo);seg(Y,Z,Y,Z+dz,xi);}
+        if(!on(iy+1,iz)){seg(Y+dy,Z,Y+dy,Z+dz,xo);seg(Y+dy,Z,Y+dy,Z+dz,xi);}
+        if(!on(iy,iz-1)){seg(Y,Z,Y+dy,Z,xo);seg(Y,Z,Y+dy,Z,xi);if(iy%3==0){Wd(pose,xo,Y,Z,P);Wd(pose,xi,Y,Z,Q);earBuf.set([P.x,P.y,P.z,Q.x,Q.y,Q.z],ne*6);ne++;}}
+        if(!on(iy,iz+1)){seg(Y,Z+dz,Y+dy,Z+dz,xo);seg(Y,Z+dz,Y+dy,Z+dz,xi);}
+        if(iy%2==0&&iz%2==0&&on(iy+1,iz))seg(Y,Z+dz/2,Y+dy,Z+dz/2,xo);}
+    } else {
+      const k0=k, ex=g.sg*(g.xs+.03*s), ez=cz+.05*c;
+      for(let m=0;m<12;m++){const u=2*Math.PI*m/12; put(Wd(pose,ex,g.earY+.20*s*Math.sin(u),ez+.11*s*Math.cos(u),P),k);
+        crCol[k*3]=.35;crCol[k*3+1]=.55;crCol[k*3+2]=.45;k++;}
+      for(let m=0;m<12;m++)idx.push(k0+m,k0+(m+1)%12);}
+  }
+  earGeo.setDrawRange(0,ne*2); earGeo.attributes.position.needsUpdate=true; earGeo.computeBoundingSphere();
+  // 首
+  const n0=k, neckTop=smR.cy*s+smR.b*s*Math.sin(LAT0)+.05*s;
+  for(let j=0;j<4;j++)for(let i=0;i<NLON;i++){const ph=lon(i);
+    put(Wd(pose,.36*s*Math.sin(ph),neckTop-.22*s*j,cz-.05*c+.36*s*Math.cos(ph),P),k); crCol[k*3]=.4;crCol[k*3+1]=.6;crCol[k*3+2]=.5;k++;}
+  for(let j=0;j<4;j++)for(let i=0;i<NLON;i++){const p=n0+j*NLON+i;idx.push(p,n0+j*NLON+(i+1)%NLON);if(j<3&&i%3==0)idx.push(p,p+NLON);}
+  // 面：色が取れていない所は灰色、隣の点の色で埋める
+  const tri=[];
+  for(let j=0;j<NLAT;j++)for(let i=0;i<NLON;i++){const p=at(j,i),q=at(j,i+1),r=at(j+1,i),t=at(j+1,i+1);
+    if(!hidden[p]&&!hidden[q]&&!hidden[r])tri.push(p,r,q); if(!hidden[q]&&!hidden[r]&&!hidden[t])tri.push(q,r,t);}
+  updateHairColor();
+  // 髪と判定した所・まだ見ていない所（ほぼ髪）は髪の黒、肌の所は映像の色
+  for(let q=0;q<NC;q++){const skin=q<NV&&crRW[q]>0&&crHair[q]<.5;
+    for(let t=0;t<3;t++)surfCol[q*3+t]=skin?crRGB[q*3+t]:(q<NV?hairCol[t]:hairCol[t]*1.4+.08);}
+  surfGeo.setIndex(tri); surfGeo.attributes.color.needsUpdate=true; surfGeo.computeBoundingSphere();
+  crGeo.setIndex(idx); crGeo.attributes.position.needsUpdate=true; crGeo.attributes.color.needsUpdate=true; crGeo.computeBoundingSphere();
+  // 顔の輪郭と頭蓋をつなぐ線
+  let m=0; const a=smR.a*s,b=smR.b*s,cy=smR.cy*s;
+  for(let n=0;n<ovalRing.length&&m<64;n++,m++){const [x,y,z]=pose.oval[n];
+    const xx=Math.max(-.999,Math.min(.999,x/a)), yy=Math.max(-.999,Math.min(.999,(y-cy)/b));
+    const zb=cz+c*Math.sqrt(Math.max(0,1-xx*xx-yy*yy))*.6, A=V(ovalRing[n]); Wd(pose,x,y,Math.min(z,zb),Q);
+    link.set([A.x,A.y,A.z,Q.x,Q.y,Q.z],m*6);}
+  linkGeo.setDrawRange(0,m*2); linkGeo.attributes.position.needsUpdate=true; linkGeo.computeBoundingSphere();
+  lastBack={nCr:NV, ears:Array.from(earBuf.subarray(0,ne*6))};
+}
+// ---------- 髪型：髪と判定した所に、頭頂から下へ流れる毛の線を植える ----------
+// 毛は経線に沿って下へ（前では額へ、横では耳の方へ、後ろでは襟足へ）。下の点も髪である間だけ伸ばす＝髪の長さ。
+// 浮かせ量は「頭の輪郭（髪を含む）」の外側すれすれ。毛先は少し外へはねる。
+const HS=2, HSEG=5, hairBuf=new Float32Array(NLON*HS*(NLAT+1)*HSEG*6), hairCB=new Float32Array(hairBuf.length);
+const hairGeo=new THREE.BufferGeometry(); hairGeo.setAttribute('position',new THREE.BufferAttribute(hairBuf,3)); hairGeo.setAttribute('color',new THREE.BufferAttribute(hairCB,3));
+const hairLines=new THREE.LineSegments(hairGeo,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.9})); head.add(hairLines);
+let showHair=true, nStrand=0;
+const isHairAt=(j,i)=>{if(j<0||j>NLAT)return false; const k=j*NLON+((i%NLON)+NLON)%NLON;
+  if(lastHidden&&lastHidden[k])return false;
+  if(crRW[k]>0)return crHair[k]>=.5;                 // 見た所：映像で髪か
+  return lat(j)>-12*Math.PI/180;}                    // まだ見ていない所：耳より上なら髪とみなす
+function kAt(jf,i_f){const j0=Math.max(0,Math.min(NLAT,Math.floor(jf))), j1=Math.min(NLAT,j0+1), tj=Math.max(0,Math.min(1,jf-j0));
+  const i0=Math.floor(i_f), ti=i_f-i0, A=(j,i)=>kR[j*NLON+((i%NLON)+NLON)%NLON];
+  return (A(j0,i0)*(1-ti)+A(j0,i0+1)*ti)*(1-tj)+(A(j1,i0)*(1-ti)+A(j1,i0+1)*ti)*tj;}
+function hairPt(pose,jf,i_f,lift,out){const [x,y,z]=ell(pose,jf,i_f,kAt(jf,i_f)+lift); return Wd(pose,x,y,z,out);}
+function renderHair(pose){
+  if(!showHair||!showBack||!seg){hairGeo.setDrawRange(0,0);return;}
+  const P=new THREE.Vector3(),Q=new THREE.Vector3(); let m=0, ns=0;
+  const hc=hairCol.map(v=>Math.min(1,v*1.35+.05));   // 実際の髪の色（暗い背景で見えるよう少しだけ明るく）
+  for(let j=NLAT;j>=1;j--)for(let i=0;i<NLON;i++){
+    if(!isHairAt(j,i))continue;
+    for(let h=0;h<HS;h++){
+      const r1=Math.sin((j*131+i*71+h*37)*12.9898)*43758.5453, rnd=r1-Math.floor(r1);   // 毛ごとの決まった乱数
+      const i_f=i+(h+.3*rnd)/HS;
+      // 長さ：下の点が髪である間（最大 HSEG 区間＝約 HSEG 段下まで）
+      let len=0; while(len<HSEG&&isHairAt(j-len-1,Math.round(i_f)))len++;
+      const L=Math.max(1.2,len+.6*rnd);
+      let prev=null;
+      for(let t=0;t<=HSEG;t++){const u=t/HSEG*L; if(u>L)break;
+        const tip=Math.pow(u/L,3);                       // 毛先ほど外へ
+        const pt=hairPt(pose,j-u,i_f+.25*Math.sin(u*1.3+rnd*6),.012+.05*tip,t%2?Q:P);
+        if(prev){hairBuf.set([prev.x,prev.y,prev.z,pt.x,pt.y,pt.z],m*6);
+          const sh=.8+.4*rnd+.25*(1-u/L); for(let e=0;e<2;e++)hairCB.set(hc.map(v=>Math.min(1,v*sh)),m*6+e*3); m++;}
+        prev=pt;}
+      ns++;}}
+  nStrand=ns; hairGeo.setDrawRange(0,m*2); hairGeo.attributes.position.needsUpdate=true; hairGeo.attributes.color.needsUpdate=true; hairGeo.computeBoundingSphere();
+}
+// ---------- 生成AI：写真（頭の周りを切り出し）を撮っておき、見えなかった所を推定させる ----------
+const API=(location.protocol==='https:'&&/kodama-lab\.com$/.test(location.hostname))?'api/estimate.php':'https://kodama-lab.com/head3d/api/estimate.php';
+const shots={}, backShots=[]; let aiK=null, ai=null, aiBusy=false;
+const shotCv=document.createElement('canvas'), shotC=shotCv.getContext('2d');
+function snap(){
+  if(!mask)return null;
+  let x0=maskW,x1=-1,y0=maskH,y1=-1,n=0;
+  for(let y=0;y<maskH;y++)for(let x=0;x<maskW;x++){const c=mask[y*maskW+x];if(c===1||c===3){n++;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}}
+  if(n<300)return null;
+  const vw=vid.videoWidth,vh=vid.videoHeight, cx=(x0+x1)/2/maskW*vw, cy=(y0+y1)/2/maskH*vh;
+  const side=Math.min(Math.max((x1-x0)/maskW*vw,(y1-y0)/maskH*vh)*1.35,vw,vh);
+  const sx=Math.max(0,Math.min(vw-side,cx-side/2)), sy=Math.max(0,Math.min(vh-side,cy-side/2));
+  shotCv.width=shotCv.height=448; shotC.drawImage(vid,sx,sy,side,side,0,0,448,448);
+  return shotCv.toDataURL('image/jpeg',.82).split(',')[1];
+}
+function maybeShot(view,yaw){const t=performance.now(); if(shots[view]&&t-shots[view].t<1500)return;
+  const d=snap(); if(d)shots[view]={data:d,yaw,t};}
+function shotInfo(){return ['front','side1','side2','back'].map(v=>({front:'正面',side1:'横1',side2:'横2',back:'後ろ'}[v]+(shots[v]?'✓':'—'))).join(' ');}
+// AI の答え → 各頂点の倍率 aiK（裸の頭蓋×推定の形 ＋ 髪の厚み）
+function buildAiK(r,pose){
+  const s=pose.s, cm=cmPer||14/s, a=smR.a*s,b=smR.b*s,c=smR.c*s;
+  const cl=(v,lo,hi)=>Math.max(lo,Math.min(hi,+v||0));
+  const B=['upper','middle','lower'].map(k=>['d90','d120','d150','d180'].map(d=>cl(r.skull_back?.[k]?.[d]??1,.75,1.3)));
+  const H={top:cl(r.hair?.top_cm,0,12),back:cl(r.hair?.back_cm,0,12),side:cl(r.hair?.side_cm,0,12)};
+  const nape={above_ears:0,ear:.3,nape:.8,below_nape:1,shoulder:1.2}[r.hair?.length]??.6;
+  const sm=(e0,e1,x)=>{const t=Math.max(0,Math.min(1,(x-e0)/(e1-e0)));return t*t*(3-2*t);};
+  const D=Math.PI/180, K=new Float32Array(NV); let k=0;
+  for(let j=0;j<=NLAT;j++){const t=lat(j);
+    // 高さの帯（上 55°・中 15°・下 -25° を中心に補間）
+    const wb=t>=15*D?[sm(15*D,55*D,t),1-sm(15*D,55*D,t),0]:[0,sm(-25*D,15*D,t),1-sm(-25*D,15*D,t)];
+    for(let i=0;i<NLON;i++,k++){const ph=lon(i), az=Math.min(ph,2*Math.PI-ph);
+      const prof=q=>{const x=Math.max(0,(az-Math.PI/2)/(Math.PI/2)*3), i0=Math.min(2,Math.floor(x)), f=Math.min(1,x-i0); return q[i0]*(1-f)+q[i0+1]*f;};
+      let m=wb[0]*prof(B[0])+wb[1]*prof(B[1])+wb[2]*prof(B[2]);
+      if(az<Math.PI/2){const f=Math.pow(az/(Math.PI/2),2); m=1+(m-1)*f;}       // 前半分は側面の値から 1 へなだらかに
+      const wTop=sm(30*D,62*D,t), wBack=sm(100*D,140*D,az);
+      let h=wTop*H.top+(1-wTop)*(wBack*H.back+(1-wBack)*H.side);
+      if(t<-5*D) h*= wBack>.5?nape:Math.min(1,nape+.2)*.5;                 // 耳より下は髪の長さしだい
+      const [ux,uy,uz]=ell(pose,j,i,1), rv=Math.hypot(ux,uy-smR.cy*s,uz-smR.cz*s);
+      K[k]=m*.94+(h/cm)/rv;}}
+  return K;
+}
+async function aiEstimate(){
+  if(aiBusy)return;
+  if(!shots.front&&lastPose&&performance.now()-lastPose.t<1000&&Math.abs(lastPose.yaw)<.5){const d=snap();if(d)shots.front={data:d,yaw:lastPose.yaw,t:performance.now()};}
+  if(!shots.front){alert('まず正面を向いて、正面の写真が撮れるまで（下の表示で「正面✓」）お待ちください。');return;}
+  const views=Object.keys(shots);
+  if(!confirm(`頭の写真 ${views.length}枚（${shotInfo()}）を Anthropic 社の生成AI（Claude）に送って、見えなかった後頭部・頭頂・髪の形を推定させます。\n顔が写った写真を外部に送ります。このサイトのサーバには保存しません。\n送ってよろしいですか？`))return;
+  aiBusy=true; $('st3').textContent='生成AIが推定中…（30秒〜1分ほど）';
+  const D=localCm(), d=D?dims(D):{};
+  try{
+    const res=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      images:views.map(v=>({view:v,data:shots[v].data})),
+      measured:{width_cm:d.W||0,height_cm:d.H||0,depth_cm:d.Dp||0,circ_cm:d.circ||0,dirs:[...yawBins].filter(x=>x>0).length,back_frames:backFrames}})});
+    const j=await res.json();
+    if(!j.ok)throw new Error(j.error||('HTTP '+res.status));
+    ai={...j,time:new Date().toISOString()}; aiK=lastPose?buildAiK(j.result,lastPose):null;
+    $('st3').textContent=`生成AIの推定（信頼度 ${Math.round((+j.result.confidence||0)*100)}%・写真 ${j.views.length}枚）：${j.result.summary_ja}`;
+    if(lastPose)render(lastPose);
+  }catch(e){$('st3').textContent='生成AIの推定に失敗：'+e.message;}
+  aiBusy=false;
+}
+// ---------- 後ろ向きの記録 → 顔が戻ったら向きを推定して使う ----------
+let lastPose=null, lastStats=null, backBuf=[];
+function processBack(pose){
+  const L=lastPose, y0=L.yaw, y1=pose.yaw, n=backBuf.length, t0=L.t, t1=performance.now();
+  // 向きの道のり：反対側から戻った → 真後ろを通過。同じ側に戻った → 真後ろまで行って戻ったとみなす
+  const sameSide=Math.sign(y0)===Math.sign(y1);
+  const yawAt=t=>{const u=(t-t0)/(t1-t0);
+    if(!sameSide){const end=y0>0?(y1<0?y1+2*Math.PI:y1):(y1>0?y1-2*Math.PI:y1); return y0+(end-y0)*u;}
+    const peak=Math.sign(y0)*Math.PI; return u<.5?y0+(peak-y0)*u*2:peak+(y1-peak)*(u-.5)*2;};
+  const Cd=Wd(L,0,smR.cy*L.s,smR.cz*L.s,new THREE.Vector3());   // 頭の中心（回転の軸が通る）
+  let used=0;
+  for(const f of backBuf){
+    const d=yawAt(f.t)-y0, Ry=new THREE.Matrix4().makeRotationY(d);
+    const P={...L, R:L.R.clone().applyMatrix4(Ry), U:L.U.clone().applyMatrix4(Ry), F:L.F.clone().applyMatrix4(Ry)};
+    P.eye=L.eye.clone().sub(Cd).applyMatrix4(Ry).add(Cd);
+    P.eye.x+=-(f.st.cx-lastStats.cx)*L.info.asp; P.eye.y+=-(f.st.top-lastStats.top);   // 頭の左右・上下の移動
+    P.yaw=L.yaw+d;
+    carve(P,realView({mask:f.mask,W:f.W,H:f.H,info:L.info},P)); used++;
+  }
+  backFrames+=used;
+  backNote=`後ろ向き ${used}枚を使用（${sameSide?'同じ側に戻った→真後ろまでと推定':'反対側から戻った→一周'}）`;
+}
+// ---------- 鏡（後ろに置いた鏡に写る後頭部） ----------
+// 平面の鏡に写った頭は「鏡の向こうにいる、鏡写しの頭」。それをカメラが遠くから見ている。
+// 本物の頭 H と鏡の中の頭 H' の位置が分かれば、鏡は H と H' の垂直二等分面（部屋に固定なので平均して使う）。
+// 以後、頭の点 P を鏡で折り返してカメラに写せば、鏡の像のどこに写るかが分かる → 正面と同じように輪郭で削り、色を取る。
+// 座標は表示の単位（画像の高さ=1）。カメラは原点、顔の点の平均は奥行き f。
+//MIRROR-BEGIN
+const FOVH=62*Math.PI/180;                     // カメラの横の画角（ノートPCの内蔵カメラの目安）
+const MIR={cnt:{},on:true,n:null,d:0,nUpd:0,used:0,miss:0,why:'',k:0,det:null,pred:null,dist:0};
+function focal(asp){return (asp/2)/Math.tan(FOVH/2);}
+// 表示の点 → カメラの点（顔の点は画像の位置＋相対の奥行き）
+function toCam(u,v,z,f){const Dz=f-z; return [u*Dz/f, v*Dz/f, -Dz];}
+function reflect(X,n,d){const t=2*(X[0]*n[0]+X[1]*n[1]+X[2]*n[2]-d); return [X[0]-t*n[0],X[1]-t*n[1],X[2]-t*n[2]];}
+function project(X,f,asp){if(X[2]>-1e-6)return null; return [.5-(f*X[0]/(-X[2]))/asp, .5-(f*X[1]/(-X[2]))];}
+// 髪(1)・顔の肌(3)・その他(5)の連結成分を粗い格子で（後ろから見た髪は 5 になることがある）
+function comps(M){
+  const st=Math.max(1,Math.round(M.W/320)), gw=Math.floor(M.W/st), gh=Math.floor(M.H/st);
+  const lab=new Int32Array(gw*gh), C=[], stack=[], cAt=(x,y)=>M.mask[(y*st)*M.W+x*st], HD=c=>c===1||c===3||c===5;
+  for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){const g=y*gw+x; if(lab[g])continue; const c=cAt(x,y); if(!HD(c))continue;
+    const o={id:C.length+1,n:0,hair:0,x0:x,x1:x,y0:y,y1:y}; C.push(o); lab[g]=o.id; stack.push(g);
+    while(stack.length){const q=stack.pop(), qx=q%gw, qy=(q-qx)/gw; o.n++; {const cq=cAt(qx,qy); if(cq===1||cq===5)o.hair++;}
+      if(qx<o.x0)o.x0=qx; if(qx>o.x1)o.x1=qx; if(qy<o.y0)o.y0=qy; if(qy>o.y1)o.y1=qy;
+      for(const [X,Y] of [[qx+1,qy],[qx-1,qy],[qx,qy+1],[qx,qy-1]]){if(X<0||Y<0||X>=gw||Y>=gh)continue; const r=Y*gw+X; if(lab[r])continue;
+        const cc=cAt(X,Y); if(!HD(cc))continue; lab[r]=o.id; stack.push(r);}}}
+  return {st,gw,gh,lab,C};
+}
+// 成分の外形（表示の単位）：中心の横位置・上端・幅。MM は切り出し（ox,oy,sw,sh＝画面の正規化座標での位置と幅）
+function blobD(G,o,asp,MM){const ox=MM?MM.ox:0, oy=MM?MM.oy:0, sw=MM?MM.sw:1, sh=MM?MM.sh:1;
+  const nx0=ox+o.x0/G.gw*sw, nx1=ox+(o.x1+1)/G.gw*sw, ny0=oy+o.y0/G.gh*sh, ny1=oy+(o.y1+1)/G.gh*sh;
+  return {cx:-((nx0+nx1)/2-.5)*asp, top:-(ny0-.5), w:(nx1-nx0)*asp, nx0,nx1,ny0,ny1};}
+// 鏡の像を探す側：本物の頭の左右で、空いている広い方（画面の正規化座標）
+function mirrorSide(rd){const L=rd.nx0-.01, R=1-rd.nx1-.01; return L>=R?(L>.15?[0,L]:null):(R>.15?[rd.nx1+.01,1]:null);}
+// 1枚分：本物の頭と鏡の像を見つけ、鏡の面を更新し、鏡の視点を返す
+// M＝画面全体の領域、MM＝鏡の側を切り出して領域を取り直したもの（無ければ M をそのまま使う）
+// hc＝頭の中心（表示の単位、画面上の絶対位置）、nose＝鼻の正規化座標、w0＝頭の幅の見込み、front＝正面に近いか、hTop＝頭の中心〜頭頂
+function findReal(M,nose,asp){
+  const G=comps(M); let real=0;
+  for(let r=0;r<6&&!real;r++)for(let dy=-r;dy<=r&&!real;dy++)for(let dx=-r;dx<=r&&!real;dx++){
+    const X=Math.floor(nose[0]*G.gw)+dx, Y=Math.floor(nose[1]*G.gh)+dy; if(X>=0&&Y>=0&&X<G.gw&&Y<G.gh)real=G.lab[Y*G.gw+X];}
+  if(!real)return {G};
+  const R=G.C[real-1]; return {G,real,R,rd:blobD(G,R,asp)};
+}
+function mirrorFrame(M,MM,FR,hc,w0,front,asp,hTop){
+  const f=focal(asp);
+  if(!FR.real)return {why:'頭の領域が取れません'};
+  const {R,rd}=FR;
+  const own=!MM; if(own)MM={mask:M.mask,W:M.W,H:M.H,ox:0,oy:0,sw:1,sh:1};
+  const G=own?FR.G:comps(MM);
+  if(own&&rd.w>w0*1.8)return {why:'鏡の像が頭と重なっています（少し横へずれるか、鏡の角度を変えてください）',rd};
+  let best=null;
+  for(const o of G.C){if((own&&o.id===FR.real)||o.n<(own?R.n*.015:30)||(own&&o.n>R.n*.9)||o.hair<o.n*.3)continue;
+    if(!best||o.n>best.n)best=o;}
+  if(!best){MIR.cnt.noBest=(MIR.cnt.noBest||0)+1;}
+  if(!best)return {why:'鏡の中の後頭部が見つかりません（右下の映像で、頭の横に後頭部が写るように）',rd};
+  const bd=blobD(G,best,asp,own?null:MM);
+  let edge=best.x0<=0||best.y0<=0||best.x1>=G.gw-1||best.y1>=G.gh-1;     // 切り出しや画面の端で切れている
+  // 内側（本物の頭の側）だけが切れている時：頭頂の横位置を中心とし、外側の縁までの2倍を幅とする
+  const inner=own?null:(MM.ox<=0?'R':'L');
+  if(inner&&best.y0>0&&best.y1<G.gh-1&&(inner==='R'?(best.x1>=G.gw-1&&best.x0>0):(best.x0<=0&&best.x1<G.gw-1))){
+    const band=best.y0+Math.max(1,Math.round((best.y1-best.y0)*.08)); let sx=0,sn=0;
+    for(let y=best.y0;y<=band;y++)for(let x=best.x0;x<=best.x1;x++)if(G.lab[y*G.gw+x]===best.id){sx+=x;sn++;}
+    if(sn){const ncx=MM.ox+(sx/sn+.5)/G.gw*MM.sw, hw=inner==='R'?ncx-bd.nx0:bd.nx1-ncx;
+      if(hw>0){bd.cx=-(ncx-.5)*asp; bd.w=2*hw*asp; bd.nx0=ncx-hw; bd.nx1=ncx+hw; edge=false; MIR.cnt.crown=(MIR.cnt.crown||0)+1;}}}
+  const cut=R.x0<=0||R.x1>=FR.G.gw-1, k=bd.w/(cut?w0/1.2:rd.w);
+  // 鏡の面の測り直し：正面を向いていて、像が切れていない時だけ（前と後ろの輪郭の幅が同じとみなせる）
+  {const C=MIR.cnt, t=!front?'notFront':edge?'edge':!(k>.1&&k<.95)?'k':'upd'; C[t]=(C[t]||0)+1; if(edge)C['edgeSides']=(C['edgeSides']||'')+(best.x0<=0?'L':'')+(best.x1>=G.gw-1?'R':'')+(best.y0<=0?'T':'')+(best.y1>=G.gh-1?'B':'')+',';}
+  if(front&&!edge&&k>.1&&k<.95){
+    const D0=f-hc[2], H=[hc[0]*D0/f, hc[1]*D0/f, -D0];
+    // 鏡の中の頭の中心が写る位置：像の上端から「頭の中心〜頭頂」を縮めて下げる（本物の頭頂は画面で切れることがあるので模型の値）
+    const ur=bd.cx, vr=bd.top-k*hTop;
+    const Hp=[ur*D0/(k*f), vr*D0/(k*f), -D0/k];
+    let n=[H[0]-Hp[0],H[1]-Hp[1],H[2]-Hp[2]]; const L=Math.hypot(...n); n=n.map(v=>v/L);
+    if(n[2]>.3){
+      const d=n[0]*(H[0]+Hp[0])/2+n[1]*(H[1]+Hp[1])/2+n[2]*(H[2]+Hp[2])/2;
+      const a=MIR.nUpd<15?.3:.04;
+      if(!MIR.n){MIR.n=n;MIR.d=d;} else {const m=MIR.n.map((v,i)=>v+(n[i]-v)*a), l=Math.hypot(...m); MIR.n=m.map(v=>v/l); MIR.d+=(d-MIR.d)*a;}
+      MIR.nUpd++; MIR.k=k;}
+  }
+  MIR.det=bd;
+  if(!MIR.n||MIR.nUpd<8)return {why:'鏡の位置を測っています… 正面を向いたままお待ちください',rd,bd};
+  const n=MIR.n, d=MIR.d;
+  // 予測と照合：頭の中心を鏡で折り返した位置が、見つけた像の近くにあるか
+  const D0=f-hc[2], Hc=[hc[0]*D0/f, hc[1]*D0/f, -D0], pc=project(reflect(Hc,n,d),f,asp);
+  const bw=bd.nx1-bd.nx0, bh=bd.ny1-bd.ny0;
+  if(!pc||pc[0]<bd.nx0-bw*.5||pc[0]>bd.nx1+bw*.5||pc[1]<bd.ny0-bh*.5||pc[1]>bd.ny1+bh){
+    if(++MIR.miss>40){MIR.nUpd=Math.min(MIR.nUpd,3);MIR.miss=0;}          // ずっと合わない → 鏡が動いた。測り直す
+    return {why:'鏡の像の位置が予測と合いません（鏡を動かした場合は、正面を向くと測り直します）',rd,bd,pc};}
+  MIR.miss=0; MIR.dist=Math.abs(n[0]*Hc[0]+n[1]*Hc[1]+n[2]*Hc[2]-d);   // 頭の中心から鏡までの距離（平均した鏡の面で）
+  // 頭から「鏡の中のカメラ」への向き
+  const Cp=[2*d*n[0],2*d*n[1],2*d*n[2]]; let dir=[Cp[0]-Hc[0],Cp[1]-Hc[1],Cp[2]-Hc[2]]; const dl=Math.hypot(...dir); dir=dir.map(v=>v/dl);
+  const id=best.id, {st,gw,gh,lab}=G, W=MM.W;
+  const cls=q=>{const c=MM.mask[q]; if(c===0)return 0;
+    const x=q%W, y=(q-x)/W, gx=Math.min(gw-1,Math.floor(x/st)), gy=Math.min(gh-1,Math.floor(y/st)), l=lab[gy*gw+gx];
+    if(c===1||c===3||c===5){const cc=c===5?1:c; if(l===id)return cc; if(l===0&&gx>=best.x0-1&&gx<=best.x1+1&&gy>=best.y0-1&&gy<=best.y1+1)return cc; return -1;}
+    return -1;};                                                      // 体・服・本物の頭など：隠れているかもしれない
+  // 画面の正規化座標 → 切り出しの画素（外なら -1＝分からない）
+  const q=N2=>{if(!N2)return -1; const x=Math.round((N2[0]-MM.ox)/MM.sw*MM.W), y=Math.round((N2[1]-MM.oy)/MM.sh*MM.H);
+    return (x<1||y<1||x>=MM.W-1||y>=MM.H-1)?-1:y*MM.W+x;};
+  return {ok:true,rd,bd,pc,dir,cls,q,MM,toN:(u,v,z)=>project(reflect(toCam(u,v,z,f),n,d),f,asp)};
+}
+//MIRROR-END
+// 鏡の側を切り出して、髪と体の領域をもう一度取る（画面全体だと、小さく写る鏡の中の人は無視される）
+const cropCv=document.createElement('canvas'), cropC=cropCv.getContext('2d');
+function segmentSide(side){
+  if(!seg2||!side)return null;
+  const vw=vid.videoWidth, vh=vid.videoHeight, sx=Math.floor(side[0]*vw), sw=Math.max(16,Math.floor((side[1]-side[0])*vw));
+  const sc=Math.min(1,480/vh); cropCv.width=Math.round(sw*sc); cropCv.height=Math.round(vh*sc);
+  cropC.drawImage(vid,sx,0,sw,vh,0,0,cropCv.width,cropCv.height);
+  let out=null;
+  seg2.segment(cropCv,res=>{const cm=res.categoryMask; if(cm)out={mask:cm.getAsUint8Array().slice(),W:cm.width,H:cm.height};});
+  if(!out)return null;
+  out.ox=sx/vw; out.oy=0; out.sw=sw/vw; out.sh=1; return out;
+}
+function mirrorStep(pose,L,M){
+  if(!MIR.on||!showBack){MIR.why='';MIR.last=null;return;}
+  const s=pose.s, H=Wd(pose,0,smR.cy*s,smR.cz*s,new THREE.Vector3()), I=M.info;
+  let wm=0; for(let j=0;j<=NLAT;j++){const q=j*NLON; wm=Math.max(wm,smR.a*s*Math.cos(lat(j))*(kR[q+NLON/4]+kR[q+3*NLON/4]));}
+  const FR=findReal(M,[L[1].x,L[1].y],I.asp);
+  const MM=FR.real?segmentSide(mirrorSide(FR.rd)):null;
+  const r=mirrorFrame(M,MM,FR,[H.x+I.cx,H.y+I.cy,H.z],Math.max(wm,2*smR.a*s)*1.2,Math.abs(pose.yaw)<.45,I.asp,smR.b*s*kR[NLAT*NLON]);
+  MIR.last=r; MIR.why=r.ok?'':r.why; if(!r.ok)return;
+  const dir=new THREE.Vector3(...r.dir);
+  const Vw={M:r.MM,mir:true,w:.2,grow:.003,vF:[pose.R.dot(dir),pose.U.dot(dir),pose.F.dot(dir)],cls:r.cls,q:r.q,toN:P=>r.toN(P.x+I.cx,P.y+I.cy,P.z)};
+  carve(pose,Vw); colorCrown(pose,Vw); MIR.used++;
+  MIR.view=Vw;
+}
+// 右下の映像に重ねる：本物の頭（青）・鏡の像（オレンジ）・いまの形を鏡で写した点（緑）
+const ov=$('ov'), ovc=ov.getContext('2d');
+function drawOverlay(pose){
+  const w=320, h=Math.round(320*(vid.videoHeight||9)/(vid.videoWidth||16)); if(ov.width!==w||ov.height!==h){ov.width=w;ov.height=h;}
+  ovc.clearRect(0,0,w,h); const r=MIR.last; if(!r||!MIR.on||!showBack)return;
+  const box=(b,col)=>{ovc.strokeStyle=col;ovc.lineWidth=2;ovc.strokeRect(b.nx0*w,b.ny0*h,(b.nx1-b.nx0)*w,(b.ny1-b.ny0)*h);};
+  if(r.rd)box(r.rd,'#5fd0ff'); if(r.bd)box(r.bd,r.ok?'#ffbf6a':'#886644');
+  if(r.ok&&pose&&MIR.view){ovc.fillStyle='#8fe3a8'; let k=0;
+    for(let j=0;j<=NLAT;j+=2)for(let i=0;i<NLON;i+=2){k=j*NLON+i; if(lat(j)<-35*Math.PI/180)continue;
+      const [x,y,z]=ell(pose,j,i,kR[k]), q=MIR.view.toN(Wd(pose,x,y,z,P2)); if(q)ovc.fillRect(q[0]*w-1,q[1]*h-1,2,2);}}
+}
+// ---------- メインループ ----------
+let headK=0, sTyp=0, seg2=null, lm, seg=null, segN=0, fix=false, frozen=false, lastT=-1, fps=0, tPrev=performance.now(), nFrames=0;
+const MOBILE=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Macintosh/.test(navigator.userAgent));
+// 2026-12-18 スマホ対応：GPU で作れなければ CPU で作り直す。髪の領域モデルは失敗しても続ける。
+async function make(Cls,fs,opts){
+  try{return await Cls.createFromOptions(fs,{...opts,baseOptions:{...opts.baseOptions,delegate:'GPU'}});}
+  catch(e){console.warn('GPU 不可、CPU で作り直す',e); return await Cls.createFromOptions(fs,{...opts,baseOptions:{...opts.baseOptions,delegate:'CPU'}});}
+}
+function camErr(e){const n=e&&e.name;
+  return n==='NotAllowedError'?'カメラの使用が許可されていません。ブラウザの設定でこのサイトのカメラを「許可」にして、再読み込みしてください。':
+         n==='NotFoundError'?'カメラが見つかりません。':
+         n==='NotReadableError'?'カメラをほかのアプリが使っています。ほかのアプリを閉じて再読み込みしてください。':
+         n==='OverconstrainedError'?'カメラが指定の解像度に対応していません。':jaErr(e);}
+async function init(){
+  say('解析モデルを読み込み中…');
+  const fs=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  try{
+    lm=await make(FaceLandmarker,fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'},
+      runningMode:'VIDEO',numFaces:2,outputFacialTransformationMatrixes:true});   // 2人目＝後ろを向いた時に鏡に写る自分の顔（小さいので捨てる）
+  }catch(e){throw new Error('顔の解析モデルを読み込めません。'+jaErr(e));}
+  if(MOBILE){seg=null;}   // 2026-12-18 先生の指示：スマホでは頭の後ろ（髪・耳・後頭部）を使わず、顔だけで軽く動かす
+  else try{say('髪と顔の領域モデルを読み込み中…');
+    seg=await make(ImageSegmenter,fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite'},
+      runningMode:'VIDEO',outputCategoryMask:true,outputConfidenceMasks:false});
+    // 鏡の側だけを切り出して解析する2つ目（1枚ずつ）
+    try{seg2=await make(ImageSegmenter,fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite'},
+      runningMode:'IMAGE',outputCategoryMask:true,outputConfidenceMasks:false});}catch(e){console.warn('鏡用の領域モデルなし',e); seg2=null;}
+  }catch(e){console.warn('領域モデルなしで続ける',e); seg=null;}
+  buildFace(); buildEyes();
+  if(MOBILE||!seg){$('bMirror').hidden=true;$('bHair').hidden=true;}
+  if(MOBILE){showBack=false; $('bBack').hidden=true; try{linkLines.visible=earLines.visible=false; applyLook();}catch(e){}}
+  say('カメラを起動中…（許可を求められたら「許可」）');
+  const v=MOBILE?{facingMode:'user',width:{ideal:640},height:{ideal:480}}:{facingMode:'user',width:{ideal:1280},height:{ideal:720}};
+  try{vid.srcObject=await navigator.mediaDevices.getUserMedia({video:v,audio:false});}
+  catch(e){ if(e&&e.name==='OverconstrainedError'){ try{vid.srcObject=await navigator.mediaDevices.getUserMedia({video:true,audio:false});}catch(e2){throw new Error(camErr(e2));} } else throw new Error(camErr(e)); }
+  try{await vid.play();}catch(e){say('画面をタップすると始まります'); await new Promise(r=>addEventListener('pointerdown',r,{once:true})); await vid.play();}
+  say(MOBILE?'解析中（スマホでは顔だけを表示します）':seg?'解析中':'解析中（髪・耳・後頭部の領域は、この端末では使えません）');
+}
+const Mq=new THREE.Matrix4();
+function step(){
+  requestAnimationFrame(step);
+  if(lm&&vid.readyState>=2&&!frozen&&vid.currentTime!==lastT){
+    lastT=vid.currentTime; const now=performance.now();
+    if(seg&&(segN++%2===0)) seg.segmentForVideo(vid,now+.5,res=>{const cm=res.categoryMask;if(cm){maskW=cm.width;maskH=cm.height;mask=cm.getAsUint8Array().slice();maskSeq++;}});
+    const r=lm.detectForVideo(vid,now);
+    // 顔が二つなら大きい方が本物。鏡に写った顔（後ろを向いた時）は小さいので使わない
+    let fi=-1, fs=0;
+    r.faceLandmarks.forEach((F,i)=>{const e=Math.hypot(F[33].x-F[263].x,F[33].y-F[263].y); if(e>fs){fs=e;fi=i;}});
+    if(fi>=0&&nFrames>30&&fs<sTyp*.6)fi=-1;
+    if(fi>=0)sTyp=sTyp?sTyp+(fs-sTyp)*.05:fs;
+    if(fi>=0){
+      const L=r.faceLandmarks[fi], asp=vid.videoWidth/vid.videoHeight; let cx=0,cy=0,cz=0;
+      for(let i=0;i<N;i++){const p=L[i]; pos[i*3]=-(p.x-.5)*asp; pos[i*3+1]=-(p.y-.5); pos[i*3+2]=-p.z*asp; cx+=pos[i*3];cy+=pos[i*3+1];cz+=pos[i*3+2];}
+      cx/=N;cy/=N;cz/=N; for(let i=0;i<N;i++){pos[i*3]-=cx;pos[i*3+1]-=cy;pos[i*3+2]-=cz;}
+      pGeo.attributes.position.needsUpdate=true; pGeo.computeBoundingSphere();
+      const pose=poseFromFace({cx,cy,asp}); pose.t=now; nFrames++;
+      const M=mask?{mask,W:maskW,H:maskH,info:pose.info}:null;
+      if(backBuf.length>=5&&lastPose&&lastStats){processBack(pose); if(backShots.length)shots.back={data:backShots[Math.floor(backShots.length/2)],yaw:Math.PI,t:now};}
+      backShots.length=0;
+      backBuf=[];
+      if(M){if(Math.abs(pose.yaw)<.18)maybeShot('front',pose.yaw); else if(pose.yaw>.75)maybeShot('side1',pose.yaw); else if(pose.yaw<-.75)maybeShot('side2',pose.yaw);
+        grab(); colorize(pose,L,M); carve(pose,realView(M,pose)); measureEars(pose,M); lastStats=maskStats(mask,maskW,maskH);
+        if(maskSeq!==mirrorStep.seq){mirrorStep.seq=maskSeq; mirrorStep(pose,L,M);}}
+      if(faceSurf)faceSurf.geometry.attributes.color.needsUpdate=true;
+      lastPose=pose; render(pose); renderHair(pose); updateEyes(pose,L);
+      headK=headK?headK+(.25/pose.s-headK)*.1:.25/pose.s; head.scale.setScalar(headK);   // カメラとの距離によらず同じ大きさで表示
+      if(fix&&r.facialTransformationMatrixes?.[fi]){const q=new THREE.Quaternion();Mq.fromArray(r.facialTransformationMatrixes[fi].data).decompose(new THREE.Vector3(),q,new THREE.Vector3());
+        q.y=-q.y;q.z=-q.z;q.invert();head.quaternion.copy(q);} else head.quaternion.identity();
+      fps=fps*.9+100/(now-tPrev); tPrev=now;
+      say(`解析中　顔${N}点＋頭${NV}点　頭の形の確認 ${(detail*100).toFixed(0)}%　${fps.toFixed(0)} fps`);
+      drawOverlay(pose); $('st4').textContent=mirrorText();
+    } else {
+      // 顔が見えない：横を向いた続きなら「後ろ向き」として髪の輪郭を記録
+      if(lastPose&&Math.abs(lastPose.yaw)>.6&&now-lastPose.t<20000&&mask&&maskSeq!==step.seq&&backBuf.length<150){
+        step.seq=maskSeq; const st=maskStats(mask,maskW,maskH);
+        if(st.n>200){backBuf.push({t:now,mask:mask.slice(),W:maskW,H:maskH,st}); if(backBuf.length%4===1&&backShots.length<40){const d=snap();if(d)backShots.push(d);}}
+        say(`後ろ向きを記録中… ${backBuf.length}枚（そのまま回って、また顔をカメラに向けてください）`);
+      } else if(!backBuf.length) say('顔が見つかりません（まずカメラの方を向いてください）');
+    }
+    const dirs=[...yawBins].filter(x=>x>0).length;
+    $('st2').textContent=`見た向き ${dirs}/12方向　`+['左耳','右耳'].map((n,si)=>n+(earReady(si)?'：計測済':earObs[si]?`：計測中${Math.min(99,Math.round(earObs[si]/8*100))}%`:'：未（顔を横に）')).join('　')+
+      `　後頭部：${backFrames?backFrames+'枚使用':'未（後ろを向いて一周）'}　${backNote}　写真：${shotInfo()}`;
+  }
+  ctl.update(); Rn.render(S,cam); recFrame();
+}
+function mirrorAngles(){const n=MIR.n; if(!n)return null;
+  const yaw=Math.atan2(n[0],n[2])*180/Math.PI, pit=Math.asin(Math.max(-1,Math.min(1,n[1])))*180/Math.PI;
+  return {yaw,pit,cm:cmPer?MIR.dist*cmPer:0};}
+function mirrorText(){
+  if(!seg)return ''; if(!MIR.on)return '鏡：OFF';
+  const A=mirrorAngles(), nm=mirSeen.reduce((a,v)=>a+(v>=3?1:0),0);
+  const geo=A&&MIR.nUpd>=8?`　鏡の向き：画面の${A.yaw>=0?'右':'左'}へ${Math.abs(A.yaw).toFixed(0)}°・頭から約${A.cm?A.cm.toFixed(0)+'cm':'?'}・像は${MIR.k.toFixed(2)}倍`:'';
+  return MIR.why?`鏡：${MIR.why}${geo}`:`鏡：使用中 ${MIR.used}枚・鏡で確かめた頭の点 ${nm}${geo}`;}
+// ---------- データ（頭の座標・cm） ----------
+function localCm(){
+  const P=lastPose; if(!P)return null; const u=cmPer||1, f=v=>+(v*u).toFixed(2);
+  const hex=(A,i)=>'#'+[0,1,2].map(t=>Math.round(Math.min(1,Math.max(0,A[i*3+t]))*255).toString(16).padStart(2,'0')).join('');
+  const face=[]; for(let i=0;i<N;i++){const [x,y,z]=P.toL(V(i)); face.push([f(x),f(y),f(z),hex(faceCol,i)]);}
+  const crown=[]; let k=0; for(let j=0;j<=NLAT;j++)for(let i=0;i<NLON;i++,k++){const [x,y,z]=ell(P,j,i,kR[k]); crown.push([f(x),f(y),f(z),seen[k],crRW[k]?hex(crRGB,k):'',(crRW[k]&&crHair[k]<.5)?0:1,lastHidden?lastHidden[k]:0,(aiK&&seen[k]<3)?1:0,mirSeen[k]]);}
+  const ears=[]; const E=lastBack?.ears||[];
+  for(let i=0;i<E.length;i+=3){const [x,y,z]=P.toL(new THREE.Vector3(E[i],E[i+1],E[i+2])); ears.push([f(x),f(y),f(z)]);}
+  const h3=c=>'#'+c.map(v=>Math.round(Math.min(1,Math.max(0,v))*255).toString(16).padStart(2,'0')).join('');
+  return {face,crown,ears,unit:cmPer?'cm':'(画像の高さ=1)',hair:h3(hairCol),iris:irisCol.map(h3),crownCols:'x,y,z,確認回数,映像の色,髪=1,顔の裏で非表示=1,生成AIの推定=1,鏡で確認した回数',mirror:MIR.n?{normal:MIR.n.map(v=>+v.toFixed(4)),d:+MIR.d.toFixed(4),...mirrorAngles(),frames:MIR.used,fovH_deg:FOVH*180/Math.PI}:null,ai:ai?{model:ai.model,time:ai.time,views:ai.views,result:ai.result}:null};
+}
+function dims(D){
+  const all=[...D.face,...D.crown.filter(p=>p[1]>-6)], ext=(i,fn)=>fn(...all.map(p=>p[i]));
+  const W=ext(0,Math.max)-ext(0,Math.min), H=ext(1,Math.max)-Math.min(...D.face.map(p=>p[1])), Dp=ext(2,Math.max)-ext(2,Math.min);
+  // 頭囲：眉の少し上の高さの輪（頭蓋の輪）
+  const s=lastPose.s, yC=(smR.cy*s)/1, tgt=(.18*s), j=Math.max(0,Math.min(NLAT,Math.round(((Math.asin(Math.max(-.99,Math.min(.99,(tgt-yC)/(smR.b*s)))))-LAT0)/(LAT1-LAT0)*NLAT)));
+  let circ=0; for(let i=0;i<NLON;i++){const a=D.crown[j*NLON+i], b=D.crown[j*NLON+(i+1)%NLON]; circ+=Math.hypot(a[0]-b[0],a[2]-b[2]);}
+  return {W,H,Dp,circ};
+}
+function avgHex(L){if(!L.length)return null;const s=[0,0,0];for(const h of L)for(let t=0;t<3;t++)s[t]+=Math.pow(parseInt(h.substr(1+2*t,2),16)/255,2.2);
+  return '#'+s.map(v=>Math.round(Math.pow(v/L.length,1/2.2)*255).toString(16).padStart(2,'0')).join('');}
+const sw=h=>h?`<span style="display:inline-block;width:14px;height:14px;background:${h};border:1px solid #888;vertical-align:-2px"></span> ${h}`:'未計測';
+function showData(){
+  const D=localCm(), box=$('data'); if(!D){box.innerHTML='<h3>データ</h3>まだ顔を計測していません。';box.style.display='block';return;}
+  const d=dims(D), u=D.unit, dirs=[...yawBins].map((x,i)=>x?'■':'□').join('');
+  box.innerHTML=`<h3>一時停止中のデータ</h3>
+  <table>
+  <tr><td>計測したフレーム</td><td>${nFrames} 枚（後ろ向き ${backFrames} 枚・鏡 ${MIR.used} 枚）</td></tr>
+  <tr><td class="o">鏡で確かめた頭の点</td><td>${D.crown.filter(p=>p[8]>=3).length} / ${D.crown.length}</td></tr>
+  <tr><td class="o">鏡（推定）</td><td>${(()=>{const A=mirrorAngles();return A&&MIR.nUpd>=8?`画面の${A.yaw>=0?'右':'左'}へ${Math.abs(A.yaw).toFixed(0)}°・頭から約${A.cm.toFixed(0)}cm`:'未測定';})()}</td></tr>
+  <tr><td class="k">顔の点（実測）</td><td>${D.face.length} 点・${edges.length} 辺・${nTri} 面</td></tr>
+  <tr><td class="g">頭の点（推定＋輪郭で修正）</td><td>${D.crown.length} 点　確認 ${(detail*100).toFixed(0)}%</td></tr>
+  <tr><td class="p">耳の線</td><td>左 ${earReady(0)?'計測済':'未'}・右 ${earReady(1)?'計測済':'未'}（${D.ears.length/2} 本）</td></tr>
+  <tr><td>見た向き（30°ごと, 正面から右回り）</td><td style="letter-spacing:1px">${dirs}</td></tr>
+  <tr><td>髪型（毛の線）</td><td>${nStrand} 本</td></tr>
+  <tr><td>肌の色（顔の平均）</td><td>${sw(avgHex(D.face.map(p=>p[3])))}</td></tr>
+  <tr><td>髪の色（髪の所の暗い側）</td><td>${sw(hairS.length>=30?'#'+hairCol.map(v=>Math.round(Math.min(1,v)*255).toString(16).padStart(2,'0')).join(''):null)}</td></tr>
+  <tr><td>黒目の色（左・右）</td><td>${irisCol.map(c=>sw('#'+c.map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join(''))).join(' ')}</td></tr>
+  <tr><td>色を取れた頭の点</td><td>${D.crown.filter(p=>p[4]).length} / ${D.crown.length}</td></tr>
+  <tr><td style="color:#c9a8ff">生成AIの推定</td><td>${ai?`信頼度 ${Math.round((+ai.result.confidence||0)*100)}%・写真 ${ai.views.length}枚`:'未実行'}</td></tr>
+  ${ai?`<tr><td colspan="2" style="text-align:left;color:#d9c8ff">${ai.result.summary_ja}<br>髪の厚み 上${ai.result.hair.top_cm}・後${ai.result.hair.back_cm}・横${ai.result.hair.side_cm} cm／長さ ${ai.result.hair.length}</td></tr>`:''}
+  <tr><td>頭の幅</td><td>${d.W.toFixed(1)} ${u}</td></tr>
+  <tr><td>頭の奥行き（鼻先〜後頭部）</td><td>${d.Dp.toFixed(1)} ${u}</td></tr>
+  <tr><td>頭の高さ（あご〜頭頂）</td><td>${d.H.toFixed(1)} ${u}</td></tr>
+  <tr><td>頭囲（眉の上の輪）</td><td>${d.circ.toFixed(1)} ${u}</td></tr>
+  </table>
+  <small>寸法は虹彩の直径（約1.17cm）を物差しにした概算です。髪の分も含みます。</small><br>
+  座標：<select id="sel"><option value="face">顔の点</option><option value="crown">頭の点</option><option value="ears">耳の線の端点</option></select>
+  <button id="bCsv">CSV保存</button><br>
+  <small>原点＝両目の中点。x＝右、y＝上、z＝前（${u}）。色は映像から取った平均（空欄＝まだ見ていない所）。</small>
+  <textarea id="pts" readonly></textarea>`;
+  const fill=()=>{const k=$('sel').value, A=D[k]; $('pts').value=({crown:'番号,x,y,z,確認回数,色,髪,非表示,AI推定,鏡で確認\n',face:'番号,x,y,z,色\n',ears:'番号,x,y,z\n'}[k])+A.map((p,i)=>i+','+p.join(',')).join('\n');};
+  $('sel').onchange=fill; fill();
+  $('bCsv').onclick=()=>dl(`head_${$('sel').value}.csv`,$('pts').value,'text/csv');
+  box.style.display='block';
+}
+// ---------- 保存した頭（スキャン）：ボタンで呼び出して表示 ----------
+// スキャン＝表示している形そのもの（顔・頭・目・耳・髪の線の頂点と色）を、頭の向きを正面にそろえて保存したもの。
+// 一覧は scans/index.json。人を増やす時は「スキャンを保存」で書き出したファイルを scans/ に置き、一覧に1行足す。
+function snapshotData(name){
+  const P=lastPose; if(!P)return null;
+  // 頭の座標（原点＝両目の中点、x 右・y 上・z 前）。右手系にそろえる
+  let R=P.R.clone(); if(new THREE.Vector3().crossVectors(R,P.U).dot(P.F)<0)R.negate();
+  const loc=(A,n)=>{const o=new Array(n*3), v=new THREE.Vector3();
+    for(let i=0;i<n;i++){v.set(A[i*3],A[i*3+1],A[i*3+2]).sub(P.eye); o[i*3]=+v.dot(R).toFixed(4); o[i*3+1]=+v.dot(P.U).toFixed(4); o[i*3+2]=+v.dot(P.F).toFixed(4);}
+    return o;};
+  const col=(A,n)=>Array.from(A.subarray(0,n*3),x=>+x.toFixed(3));
+  const idx=g=>g.index?Array.from(g.index.array):[];
+  const nRange=g=>Math.min(g.drawRange.count===Infinity?g.attributes.position.count:g.drawRange.count,g.attributes.position.count);
+  const D=localCm(), d=D?dims(D):null;
+  return {format:'head3d-scan-1',name,time:new Date().toISOString(),scale:+(.25/P.s).toFixed(4),
+    face:{pos:loc(pos,N),col:col(faceCol,N),wire:idx(faceWire.geometry),tri:idx(faceSurf.geometry),hi:idx(faceHi.geometry)},
+    crown:{pos:loc(crPos,NC),col:col(crCol,NC),surf:col(surfCol,NC),wire:idx(crGeo),tri:idx(surfGeo),show:showBack},
+    eyes:{pos:loc(eyePos,EYV),col:col(eyeCol,EYV),tri:idx(eyeGeo)},
+    ears:{pos:loc(earBuf,nRange(earGeo))},
+    link:{pos:loc(link,nRange(linkGeo))},
+    hair:{pos:loc(hairBuf,nRange(hairGeo)),col:col(hairCB,nRange(hairGeo)),strands:nStrand},
+    info:{unit:D?D.unit:'',cmPerUnit:cmPer||0,width:d?+d.W.toFixed(1):0,depth:d?+d.Dp.toFixed(1):0,height:d?+d.H.toFixed(1):0,circ:d?+d.circ.toFixed(1):0,
+      frames:nFrames,mirrorFrames:MIR.used,mirrorPoints:mirSeen.reduce((a,v)=>a+(v>=3?1:0),0),headPoints:NV,
+      mirror:MIR.n&&MIR.nUpd>=8?mirrorAngles():null,hair:D?D.hair:''}};
+}
+window.head3dSnapshot=snapshotData;
+let saved=null, savedInfo=null;
+function geo(p,c){const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(p,3)); if(c)g.setAttribute('color',new THREE.Float32BufferAttribute(c,3)); return g;}
+function showScan(S){
+  if(saved){S2.remove(saved); saved.traverse(o=>{o.geometry?.dispose();});}
+  const G=new THREE.Group(), W=[], F=[];
+  const surf=new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});
+  let g=geo(S.face.pos,S.face.col); g.setIndex(S.face.wire); W.push(G.add(new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0x5fd0ff,transparent:true,opacity:.55}))).children.at(-1));
+  g=geo(S.face.pos,S.face.col); g.setIndex(S.face.tri); F.push(G.add(new THREE.Mesh(g,surf)).children.at(-1));
+  g=geo(S.face.pos); g.setIndex(S.face.hi); G.add(new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0xff7a59})));
+  g=geo(S.crown.pos,S.crown.col); g.setIndex(S.crown.wire); W.push(G.add(new THREE.LineSegments(g,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.85}))).children.at(-1));
+  g=geo(S.crown.pos,S.crown.surf); g.setIndex(S.crown.tri); F.push(G.add(new THREE.Mesh(g,surf)).children.at(-1));
+  g=geo(S.eyes.pos,S.eyes.col); g.setIndex(S.eyes.tri); F.push(G.add(new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}))).children.at(-1));
+  G.add(new THREE.LineSegments(geo(S.ears.pos),new THREE.LineBasicMaterial({color:0xffa0c8})));
+  G.add(new THREE.LineSegments(geo(S.link.pos),new THREE.LineBasicMaterial({color:0x8fe3a8,transparent:true,opacity:.5})));
+  const H=new THREE.LineSegments(geo(S.hair.pos,S.hair.col),new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.9})); G.add(H);
+  G.scale.setScalar(S.scale); G.position.y=.03;
+  saved=G; saved.userData={W,F,H}; S2.add(G); savedInfo=S;
+  head.visible=false; frozen=true; $('bFreeze').textContent='再開'; $('data').style.display='none';
+  applyLook();
+  const I=S.info, A=I.mirror;
+  say(`保存した頭「${S.name}」を表示中（${S.time.slice(0,10)} 撮影）　カメラの解析は止めています`);
+  $('st2').textContent=`幅 ${I.width}・奥行き ${I.depth}・高さ ${I.height}・頭囲 ${I.circ} ${I.unit}　計測 ${I.frames}枚（鏡 ${I.mirrorFrames}枚）　鏡で確かめた頭の点 ${I.mirrorPoints}/${I.headPoints}　髪の線 ${S.hair.strands}本`+
+    (A?`　鏡：画面の${A.yaw>=0?'右':'左'}へ${Math.abs(A.yaw).toFixed(0)}°・約${A.cm.toFixed(0)}cm`:'');
+  $('st4').textContent=''; $('bLive').hidden=false;
+  ctl.reset();
+}
+function backToLive(){if(saved){S2.remove(saved); saved=null; savedInfo=null;} head.visible=true; frozen=false; $('bFreeze').textContent='一時停止（データを見る）'; $('bLive').hidden=true; say('解析中');}
+async function loadScanList(){
+  const box=$('scans'); let L=[];
+  try{const r=await fetch('scans/index.json',{cache:'no-cache'}); if(r.ok)L=await r.json();}catch(e){}
+  if(!L.length){box.hidden=true;return;}
+  box.innerHTML='保存した頭：'; 
+  for(const it of L){const b=document.createElement('button'); b.textContent=it.label||it.id; b.title=(it.date||'')+' 撮影';
+    b.onclick=async()=>{b.disabled=true; try{const r=await fetch('scans/'+it.file,{cache:'no-cache'}); if(!r.ok)throw new Error('HTTP '+r.status); showScan(await r.json());}
+      catch(e){say('保存した頭を読めません：'+jaErr(e));} b.disabled=false;};
+    box.appendChild(b);}
+  const lv=document.createElement('button'); lv.id='bLive'; lv.textContent='カメラ（ライブ）に戻る'; lv.hidden=true; lv.onclick=backToLive; box.appendChild(lv);
+}
+loadScanList();
+// ---------- 画面の録画（最大60秒・途中で止められる・この端末に保存するだけ） ----------
+// 3D の画面に、右下のカメラ映像と状態の行を重ねて1枚の動画にする（毎フレーム、描いた直後に写す）。
+const REC_MAX=60, recCv=document.createElement('canvas'), recC=recCv.getContext('2d');
+let rec=null, recChunks=[], recT0=0, recTimer=null;
+function recMime(){for(const m of ['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'])if(window.MediaRecorder&&MediaRecorder.isTypeSupported(m))return m; return '';}
+function recFrame(){
+  if(!rec)return;
+  const src=Rn.domElement, sc=Math.min(1,1280/src.width), w=Math.round(src.width*sc)&~1, h=Math.round(src.height*sc)&~1;
+  if(recCv.width!==w||recCv.height!==h){recCv.width=w;recCv.height=h;}
+  recC.drawImage(src,0,0,w,h);
+  if(vid.videoWidth&&!saved){const vw=Math.round(w*.24), vh=Math.round(vw*vid.videoHeight/vid.videoWidth), x=w-vw-12, y=h-vh-12;
+    recC.save(); recC.translate(x+vw,y); recC.scale(-1,1); recC.drawImage(vid,0,0,vw,vh); if(ov.width)recC.drawImage(ov,0,0,vw,vh); recC.restore();
+    recC.strokeStyle='#456'; recC.strokeRect(x,y,vw,vh);}
+  recC.font=`${Math.round(h/42)}px -apple-system,"Hiragino Sans",sans-serif`; recC.fillStyle='#000a'; recC.fillRect(0,0,w,Math.round(h/42)*3.4);
+  recC.fillStyle='#dde'; recC.fillText($('st').textContent,12,Math.round(h/42)*1.3);
+  recC.fillStyle='#ffbf6a'; recC.fillText(($('st4').textContent||$('st2').textContent).slice(0,90),12,Math.round(h/42)*2.7);
+  const left=Math.max(0,REC_MAX-(performance.now()-recT0)/1000);
+  recC.fillStyle='#ff4d4d'; recC.beginPath(); recC.arc(w-24,22,8,0,7); recC.fill();
+}
+function recStart(){
+  const mime=recMime(); if(!mime||!recCv.captureStream){alert('このブラウザは画面の録画に対応していません（Chrome か Safari の新しい版で開いてください）。');return;}
+  recCv.width=recCv.height=0; rec=1; recFrame();
+  rec=new MediaRecorder(recCv.captureStream(30),{mimeType:mime,videoBitsPerSecond:6e6}); recChunks=[];
+  rec.ondataavailable=e=>{if(e.data.size)recChunks.push(e.data);};
+  rec.onstop=()=>{const ext=mime.startsWith('video/mp4')?'mp4':'webm', blob=new Blob(recChunks,{type:mime.split(';')[0]});
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); const t=new Date(), p=n=>String(n).padStart(2,'0');
+    a.download=`head3d_${t.getFullYear()}${p(t.getMonth()+1)}${p(t.getDate())}_${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}.${ext}`; a.click();
+    $('st3').textContent=`録画を保存しました（${(blob.size/1e6).toFixed(1)} MB・この端末のダウンロードへ）`; rec=null;};
+  rec.start(1000); recT0=performance.now();
+  recTimer=setInterval(()=>{const left=Math.ceil(REC_MAX-(performance.now()-recT0)/1000);
+    $('bRec').textContent=`■ 録画を止める（残り ${Math.max(0,left)} 秒）`; if(left<=0)recStop();},250);
+  $('bRec').style.background='#c33'; $('bRec').style.color='#fff';
+}
+function recStop(){if(!rec||rec===1)return; clearInterval(recTimer); const r=rec; if(r.state!=='inactive')r.stop();
+  $('bRec').textContent='● 録画（最大60秒）'; $('bRec').style.background=''; $('bRec').style.color='';}
+// ---------- ボタン ----------
+const btn=(id,f)=>$(id).onclick=f;
+function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();}
+btn('bFreeze',e=>{if(saved){backToLive();return;} frozen=!frozen;e.target.textContent=frozen?'再開':'一時停止（データを見る）';if(frozen)showData();else $('data').style.display='none';});
+btn('bFix',e=>{fix=!fix;e.target.textContent='頭を正面に固定：'+(fix?'ON':'OFF');});
+btn('bPts',e=>{pts.visible=!pts.visible;e.target.textContent='点：'+(pts.visible?'ON':'OFF');});
+btn('bBack',e=>{showBack=!showBack;linkLines.visible=earLines.visible=showBack; applyLook();e.target.textContent='頭の後ろ：'+(showBack?'ON':'OFF');});
+btn('bReset',()=>resetShape());
+btn('bRec',()=>{if(rec&&rec!==1)recStop(); else recStart();});
+btn('bHair',e=>{showHair=!showHair;e.target.textContent='髪：'+(showHair?'ON':'OFF');if(lastPose)renderHair(lastPose);applyLook();});
+btn('bScan',()=>{if(!lastPose){alert('まだ頭を計測していません。');return;} const nm=prompt('この頭の名前（ボタンの文字になります）','');
+  if(!nm)return; const S=snapshotData(nm); dl(`${nm.replace(/[^\w\-ぁ-んァ-ン一-龥]/g,'_')}.json`,JSON.stringify(S),'application/json');});
+btn('bMirror',e=>{MIR.on=!MIR.on; if(MIR.on){MIR.n=null;MIR.nUpd=0;MIR.miss=0;} MIR.last=null; e.target.textContent='鏡：'+(MIR.on?'ON':'OFF');});
+
+function applyLook(){const w=look!=='surf', f=look!=='line';
+  if(saved){const U=saved.userData; U.W.forEach(o=>o.visible=w); U.F.forEach(o=>o.visible=f); U.H.visible=showHair;}
+  if(faceWire)faceWire.visible=w; if(faceSurf)faceSurf.visible=f; eyeMesh.visible=f; crLines.visible=w&&showBack; crSurf.visible=f&&showBack;}
+btn('bLook',e=>{look={both:'surf',surf:'line',line:'both'}[look]; e.target.textContent='表示：'+{both:'両方',surf:'面（色）',line:'線'}[look]; applyLook();});
+btn('bHome',()=>ctl.reset());
+// 視点の切り替え（頭の後ろを見る）
+const VIEWS=[['斜め',[.42,.1,.85]],['後ろ',[0,.12,-.95]],['横',[.95,.1,0]],['正面',[0,.08,.95]]]; let vi=0;
+btn('bView',e=>{vi=(vi+1)%VIEWS.length; const [nm,p]=VIEWS[vi]; cam.position.set(...p); ctl.target.set(0,.07,0); ctl.update(); e.target.textContent='視点：'+nm;});
+btn('bSave',()=>{const D=localCm();if(!D)return;dl('head_wire.json',JSON.stringify({time:new Date().toISOString(),...D,faceEdges:edges,
+  grid:{nlon:NLON,nlat:NLAT},dims:dims(D),frames:nFrames,backFrames}),'application/json');});
+btn('bObj',()=>{const D=localCm();if(!D)return;let s='# head wireframe ('+D.unit+')\n';
+  const rgb=h=>h?[1,3,5].map(t=>(parseInt(h.substr(t,2),16)/255).toFixed(3)).join(' '):'0.5 0.5 0.5';
+  for(const p of D.face)s+=`v ${p[0]} ${p[1]} ${p[2]} ${rgb(p[3])}\n`; for(const [a,b] of edges)s+=`l ${a+1} ${b+1}\n`;
+  const o=N; for(const p of D.crown)s+=`v ${p[0]} ${p[1]} ${p[2]} ${rgb(p[4])}\n`;
+  for(let j=0;j<=NLAT;j++)for(let i=0;i<NLON;i++){const q=o+j*NLON+i+1;s+=`l ${q} ${o+j*NLON+(i+1)%NLON+1}\n`;if(j<NLAT)s+=`l ${q} ${q+NLON}\n`;}
+  const e0=o+D.crown.length; D.ears.forEach(p=>s+=`v ${p[0]} ${p[1]} ${p[2]}\n`); for(let i=0;i<D.ears.length;i+=2)s+=`l ${e0+i+1} ${e0+i+2}\n`;
+  dl('head_wire.obj',s,'text/plain');});
+init().catch(e=>say('エラー: '+jaErr(e)));
+step();
+</script></body></html>
